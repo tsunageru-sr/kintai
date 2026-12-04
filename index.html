@@ -230,6 +230,11 @@
       if (!d || d.kintai !== 'frame') return;
       if (d.state === 'ready') { clearTimeout(timer); setEmbed(entry.s, true); reveal(); $('slow').hidden = true; }
       if (d.state === 'blocked') { setEmbed(entry.s, false); go(); }
+      // 打刻したときのバイブ（Androidだけ。打刻の画面の中からは振動させられないので、このページで振動させる）
+      if (d.state === 'vibrate' && navigator.vibrate) {
+        var pt = Array.isArray(d.pattern) ? d.pattern.slice(0, 5).map(function (x) { return Math.max(0, Math.min(500, Number(x) || 0)); }) : [150];
+        try { navigator.vibrate(pt); } catch (x) { /* 振動できない端末はそのまま */ }
+      }
     });
     // 12秒たっても合図がないとき：画面を見せたうえで「開き直す」を出す
     timer = setTimeout(function () { reveal(); $('slow').hidden = false; }, 12000);
