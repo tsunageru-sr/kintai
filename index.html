@@ -185,26 +185,30 @@
     var st = embedState(entry.s);
     if (st === 'ng') { go(); return; }
     // はめ込みをすぐ始める。初めてのときは、並行して打刻アプリの版を確かめ、
-    // 前の版（はめ込めない）とわかったら転送する
+    // 前の版（はめ込めない）と「わかったとき」だけ転送する。
+    // 確かめに時間がかかったとき（Googleの立ち上がりが遅い朝など）は転送せず、はめ込みが開くのを待つ
+    // （転送すると読み込みが2回になり、開くまでの時間が倍になるため）
     embed();
     if (st === 'ok') return;
-    probe(entry).then(function (ok) { if (!ok && !shown) go(); });
+    probe(entry).then(function (v) { if (v === 'old' && !shown) go(); });
   }
 
-  // 打刻アプリの版を確かめる（ping の応答「KINTAI_PING v0.11 …」）。確かめられないときは転送
+  // 打刻アプリの版を確かめる（ping の応答「KINTAI_PING v0.11 …」）。
+  // 'new'：はめ込める版／'old'：前の版（転送する）／'unknown'：確かめられなかった（転送せずに待つ）
   function probe(e) {
     return new Promise(function (resolve) {
       var done = false;
       var finish = function (v) { if (!done) { done = true; resolve(v); } };
-      setTimeout(function () { finish(false); }, 8000);
-      if (!window.fetch) { finish(false); return; }
+      setTimeout(function () { finish('unknown'); }, 20000);
+      if (!window.fetch) { finish('unknown'); return; }
       fetch(base(e) + '?ping=1', { credentials: 'omit', cache: 'no-store' })
         .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (txt) {
           var m = /^KINTAI_PING v(\d+)\.(\d+)/.exec(String(txt || ''));
-          finish(!!m && (Number(m[1]) > 0 || Number(m[2]) >= 11));
+          if (!m) { finish('unknown'); return; }
+          finish(Number(m[1]) > 0 || Number(m[2]) >= 11 ? 'new' : 'old');
         })
-        .catch(function () { finish(false); });
+        .catch(function () { finish('unknown'); });
     });
   }
 
