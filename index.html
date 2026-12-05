@@ -105,8 +105,8 @@
 
   <!-- はめ込みで画面が出ないとき -->
   <div class="slow" id="slow" role="alert" hidden>
-    <p>打刻の画面が出ないときは、下のボタンで開き直してください。</p>
-    <a class="btn" id="slowBtn" href="#">開き直す</a>
+    <p id="slowText">打刻の画面が出るまで、時間がかかっています。出ないときは、下のボタンで読み込み直してください。</p>
+    <a class="btn" id="slowBtn" href="#">読み込み直す</a>
     <button type="button" class="x" id="slowX" aria-label="閉じる">×</button>
   </div>
 
@@ -149,17 +149,20 @@
   function load() { try { return clean(JSON.parse(localStorage.getItem(KEY) || 'null')); } catch (x) { return null; } }
   function save(e) { try { localStorage.setItem(KEY, JSON.stringify(e)); } catch (x) { /* 保存できない端末はURLだけで動く */ } }
   // はめ込みで開けたか（ウェブアプリのIDごと）を覚えておく。
-  // 開けた → 次からは版を確かめずにすぐはめ込む／開けなかった → 1日は転送で開く
+  // 開けた → 次からは版を確かめずにすぐはめ込む
+  // はめ込めないと打刻の画面から合図があった（blocked）ときだけ → 1日は転送で開く
+  // （時間がかかって手で開き直しただけのときは覚えない。次はまたはめ込みで開く）
   var EKEY = 'kintai-embed-v1', DAY = 24 * 60 * 60 * 1000;
   function embedState(s) {
     try {
       var v = JSON.parse(localStorage.getItem(EKEY) || 'null');
       if (!v || v.s !== s) return '';
       if (v.ok) return 'ok';
+      if (v.why !== 'blocked') return '';
       return (Date.now() - Number(v.at || 0) < DAY) ? 'ng' : '';
     } catch (x) { return ''; }
   }
-  function setEmbed(s, ok) { try { localStorage.setItem(EKEY, JSON.stringify({ s: s, ok: !!ok, at: Date.now() })); } catch (x) { /* 覚えられない端末は毎回確かめる */ } }
+  function setEmbed(s, ok, why) { try { localStorage.setItem(EKEY, JSON.stringify({ s: s, ok: !!ok, why: why || '', at: Date.now() })); } catch (x) { /* 覚えられない端末は毎回確かめる */ } }
 
   var fromUrl = clean({ s: q.get('s'), d: q.get('d'), code: q.get('code') });
   var hasParams = q.has('s') || q.has('code');
@@ -212,7 +215,12 @@
     });
   }
 
-  var shown = false, timer = null;
+  var shown = false, timer = null, frameEl = null, slowTries = 0;
+  // 合図が来るまで待つ時間（Googleが新しい版を準備する朝いちばんなどは時間がかかる）
+  function waitSlow(ms) {
+    clearTimeout(timer);
+    timer = setTimeout(function () { reveal(); $('slow').hidden = false; }, ms);
+  }
   function embed() {
     document.body.classList.add('embed');
     var box = document.createElement('div');
@@ -222,6 +230,7 @@
     f.title = '勤怠打刻';
     f.setAttribute('allow', 'geolocation *');
     f.src = url;
+    frameEl = f;
     box.appendChild(f);
     document.body.appendChild(box);
     window.addEventListener('message', function (ev) {
@@ -229,15 +238,15 @@
       var d = ev.data;
       if (!d || d.kintai !== 'frame') return;
       if (d.state === 'ready') { clearTimeout(timer); setEmbed(entry.s, true); reveal(); $('slow').hidden = true; }
-      if (d.state === 'blocked') { setEmbed(entry.s, false); go(); }
+      if (d.state === 'blocked') { setEmbed(entry.s, false, 'blocked'); go(); }
       // 打刻したときのバイブ（Androidだけ。打刻の画面の中からは振動させられないので、このページで振動させる）
       if (d.state === 'vibrate' && navigator.vibrate) {
         var pt = Array.isArray(d.pattern) ? d.pattern.slice(0, 5).map(function (x) { return Math.max(0, Math.min(500, Number(x) || 0)); }) : [150];
         try { navigator.vibrate(pt); } catch (x) { /* 振動できない端末はそのまま */ }
       }
     });
-    // 12秒たっても合図がないとき：画面を見せたうえで「開き直す」を出す
-    timer = setTimeout(function () { reveal(); $('slow').hidden = false; }, 12000);
+    // 15秒たっても合図がないとき：画面を見せたうえで「読み込み直す」を出す
+    waitSlow(15000);
   }
   function reveal() {
     if (shown) return;
@@ -246,7 +255,21 @@
     $('vGo').hidden = true;
   }
   $('slowBtn').href = url;
-  $('slowBtn').addEventListener('click', function (ev) { ev.preventDefault(); setEmbed(entry.s, false); go(); });
+  $('slowBtn').addEventListener('click', function (ev) {
+    ev.preventDefault();
+    $('slow').hidden = true;
+    if (slowTries === 0 && frameEl) {
+      // 1回目：このページの中で読み込み直す（画面の上にGoogleのお知らせが出ない開き方のまま）
+      slowTries++;
+      frameEl.src = url;
+      $('slowText').textContent = 'まだ出ないときは、下のボタンでGoogleの画面から開いてください（画面の上にGoogleのお知らせが出ますが、打刻はできます）。';
+      $('slowBtn').textContent = 'Googleの画面で開く';
+      waitSlow(20000);
+      return;
+    }
+    // 2回目：Googleの画面へ移る。今回だけで、次に開くときはまたこのページの中で開く
+    go();
+  });
   $('slowX').addEventListener('click', function () { $('slow').hidden = true; });
   // ホーム画面から開き直したとき（前の画面が残っていたとき）：転送の途中だったら、もう一度
   window.addEventListener('pageshow', function (ev) { if (ev.persisted && !document.body.classList.contains('embed')) go(); });
